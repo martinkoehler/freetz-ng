@@ -1,0 +1,8 @@
+#!/bin/sh
+IF="$1"
+
+echo "ESP32-C3 PPP down on $IF"
+# mqtt_to_sqlite deliberately remains active: its broker is on the FRITZ!Box
+# and OpenBeken may still reach it through the FRITZ!Box WLAN.
+
+exit 0
