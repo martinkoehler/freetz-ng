@@ -141,13 +141,21 @@ function drawChart(){
   const w=rect.width,h=rect.height,pad={l:54,r:14,t:13,b:32},pw=w-pad.l-pad.r,ph=h-pad.t-pad.b;
   const now=Date.now(),start=now-WINDOW_MS;
   const visible=samples.filter(point=>point.time>=start&&point.time<=now);
-  let max=visible.length?Math.max(...visible.map(point=>point.value)):10;
-  max=Math.max(1,Math.ceil(max*1.15/5)*5);
+  let lo=0,hi=1;
+  if(visible.length){
+    lo=Math.min(...visible.map(point=>point.value));
+    hi=Math.max(...visible.map(point=>point.value));
+  }
+  // include zero in the range so the baseline is meaningful, and pad the extent
+  lo=Math.min(lo,0);hi=Math.max(hi,0);
+  lo=Math.floor(lo*1.15/5)*5;hi=Math.ceil(hi*1.15/5)*5;
+  if(hi-lo<5){hi=lo+5}
+  const span=hi-lo;
   ctx.font="12px system-ui";ctx.lineWidth=1;ctx.textBaseline="middle";
   for(let i=0;i<=4;i++){
-    const y=pad.t+ph*i/4,value=max*(1-i/4);
+    const y=pad.t+ph*i/4,value=hi-span*i/4;
     ctx.strokeStyle="rgba(143,161,183,.12)";ctx.beginPath();ctx.moveTo(pad.l,y);ctx.lineTo(w-pad.r,y);ctx.stroke();
-    ctx.fillStyle="#8fa1b7";ctx.textAlign="right";ctx.fillText(value.toFixed(value<10?1:0)+" W",pad.l-9,y);
+    ctx.fillStyle="#8fa1b7";ctx.textAlign="right";ctx.fillText(value.toFixed(Math.abs(value)<10?1:0)+" W",pad.l-9,y);
   }
   for(let i=0;i<=4;i++){
     const x=pad.l+pw*i/4,time=start+WINDOW_MS*i/4;
@@ -157,9 +165,10 @@ function drawChart(){
   if(!visible.length){ctx.fillStyle="#8fa1b7";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText("No measurements in this period",pad.l+pw/2,pad.t+ph/2);return}
   const points=compact(visible,Math.max(200,Math.floor(pw*2)));
   const x=point=>pad.l+(point.time-start)/WINDOW_MS*pw;
-  const y=point=>pad.t+ph-(Math.max(0,point.value)/max)*ph;
+  const y=point=>pad.t+ph-((point.value-lo)/span)*ph;
+  const zeroY=pad.t+ph-((0-lo)/span)*ph;
   const gradient=ctx.createLinearGradient(0,pad.t,0,pad.t+ph);gradient.addColorStop(0,"rgba(56,189,248,.24)");gradient.addColorStop(1,"rgba(56,189,248,0)");
-  ctx.beginPath();ctx.moveTo(x(points[0]),pad.t+ph);for(const point of points)ctx.lineTo(x(point),y(point));ctx.lineTo(x(points[points.length-1]),pad.t+ph);ctx.closePath();ctx.fillStyle=gradient;ctx.fill();
+  ctx.beginPath();ctx.moveTo(x(points[0]),zeroY);for(const point of points)ctx.lineTo(x(point),y(point));ctx.lineTo(x(points[points.length-1]),zeroY);ctx.closePath();ctx.fillStyle=gradient;ctx.fill();
   ctx.beginPath();for(let i=0;i<points.length;i++){const point=points[i];if(i)ctx.lineTo(x(point),y(point));else ctx.moveTo(x(point),y(point))}ctx.strokeStyle="#38bdf8";ctx.lineWidth=2;ctx.lineJoin="round";ctx.stroke();
 }
 addEventListener("resize",drawChart);
