@@ -1,3 +1,5 @@
 /Config.in.generated
 /external.in.generated
+# built in place by packages whose binary is compiled from files/*.c
+/*/files/*.cgi
 
