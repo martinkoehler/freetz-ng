@@ -527,6 +527,10 @@ seconds or milliseconds; response timestamps are milliseconds for Grafana:
 http://fritz.box:81/cgi-bin/mqtt-grafana.cgi?topic=OBK-681%2Fpower%2Fget&from=1700000000&to=1700003600&limit=2000
 ```
 
+The dashboard displays production: it inverts the meter's sign (negative raw
+values mean production) and hides readings below 0.5 W so idle and small
+consumption are not plotted.
+
 The dashboard does not contain a hard-coded device topic. On page load it
 requests `mode=config` from the same CGI and uses the exact `GRAFANA_TOPIC`
 from `/mod/etc/conf/esp32c3.cfg`. The endpoint also returns the runtime

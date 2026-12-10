@@ -22,7 +22,7 @@ h1{margin:0;font-size:clamp(1.55rem,4vw,2.15rem);letter-spacing:-.04em}
 .panel{border:1px solid rgba(143,161,183,.16);border-radius:18px;background:rgba(17,29,46,.94);box-shadow:0 18px 50px rgba(0,0,0,.2)}
 .current{min-height:350px;padding:28px;display:flex;flex-direction:column;justify-content:space-between}
 .label{color:var(--muted);font-size:.8rem;font-weight:700;letter-spacing:.1em;text-transform:uppercase}
-.reading{margin:36px 0;font-size:clamp(3.6rem,8vw,5.8rem);font-weight:720;line-height:.9;letter-spacing:-.075em}
+.reading{margin:36px 0;font-size:clamp(3rem,6.5vw,4.6rem);font-weight:720;line-height:.9;letter-spacing:-.075em;white-space:nowrap}
 .unit{margin-left:9px;color:var(--blue);font-size:.3em;letter-spacing:0}
 .updated{font-size:.83rem}
 .error-text{min-height:1.3em;margin-top:8px;color:var(--red);font-size:.83rem}
@@ -44,12 +44,12 @@ canvas{display:block;width:100%;height:100%}
   </header>
   <section class="grid">
     <article class="panel current">
-      <div><div class="label">Current power</div><div class="reading"><span id="value">--</span><span class="unit">W</span></div></div>
+      <div><div class="label">Current production</div><div class="reading"><span id="value">--</span><span class="unit">W</span></div></div>
       <div><div id="updated" class="updated">No reading received yet</div><div id="error" class="error-text"></div></div>
     </article>
     <article class="panel history">
       <div class="chart-head">
-        <div><h2>Power history</h2><p class="chart-note">Last 48 hours</p></div>
+        <div><h2>Production history</h2><p class="chart-note">Last 48 hours · 0.5 W and below hidden</p></div>
         <span id="count" class="count">0 samples</span>
       </div>
       <div class="chart-wrap"><canvas id="chart" aria-label="Power over the last 48 hours"></canvas></div>
@@ -58,12 +58,19 @@ canvas{display:block;width:100%;height:100%}
 </main>
 <script>
 "use strict";
-const ENDPOINT="cgi-bin/mqtt-grafana.cgi";
+// Served from /usr/mww/ on the router, so this resolves to /cgi-bin/mqtt-grafana.cgi.
+// A local mock server can mirror the same layout for offline testing.
+const ENDPOINT=new URL("cgi-bin/mqtt-grafana.cgi",location.href).toString();
 const WINDOW_MS=48*60*60*1000;
 const REFRESH_MS=5000;
+// Matches the ESP32 display firmware (APP_POWER_DISPLAY_THRESHOLD_W): the meter
+// reports negative values while producing, so invert, then hide consumption and
+// production at or below 0.5 W. Production is rounded to whole watts there too.
+const MIN_W=0.5;
 let topic="";
 let limit=20000;
 let samples=[];
+let latestRaw=null;
 let busy=false;
 
 const el={
@@ -74,11 +81,39 @@ const el={
 };
 
 function setStatus(kind,text){el.status.className="status "+kind;el.statusText.textContent=text}
-function numberText(value){return value.toLocaleString(undefined,{minimumFractionDigits:1,maximumFractionDigits:2})}
-function validRows(data){
+function numberText(value){return Math.round(value).toLocaleString()}
+// Strictly greater than 0.5 W, matching the firmware's "-power > threshold".
+function shown(power){return power>MIN_W}
+// Anti-jitter around the cutoff. Near sunrise/sunset production flickers across
+// 0.5 W, which draws a bouncy on/off run. Bridge only *short* dips between two
+// producing samples (a drop-out); true night is a long run and is not bridged.
+const BRIDGE_GAP_MS=5*60*1000;
+// Raw sign convention: negative = production. Invert so production is positive.
+// Thresholding and smoothing happen later, on the merged, time-ordered series.
+function productionRows(data){
   if(!Array.isArray(data))throw new Error("Endpoint returned invalid JSON");
-  return data.map(row=>({time:Number(row.time),value:Number(row.value)}))
-    .filter(row=>Number.isFinite(row.time)&&Number.isFinite(row.value));
+  const rows=[];
+  for(const row of data){
+    const time=Number(row.time),raw=Number(row.value);
+    if(!Number.isFinite(time)||!Number.isFinite(raw))continue;
+    latestRaw={time,raw};
+    rows.push({time,value:-raw});
+  }
+  return rows;
+}
+// Keep production > 0.5 W; bridge short sub-threshold dips between two producing
+// samples so the dawn/dusk flicker doesn't draw a bouncy on/off run.
+function thresholdRows(parsed){
+  const rows=[];
+  for(let i=0;i<parsed.length;i++){
+    const point=parsed[i];
+    if(shown(point.value)){rows.push(point);continue}
+    const prev=parsed[i-1],next=parsed[i+1];
+    if(prev&&next&&shown(prev.value)&&shown(next.value)&&next.time-prev.time<=BRIDGE_GAP_MS){
+      rows.push({time:point.time,value:Math.min(prev.value,next.value)});
+    }
+  }
+  return rows;
 }
 function mergeRows(rows){
   const cutoff=Date.now()-WINDOW_MS;
@@ -86,17 +121,48 @@ function mergeRows(rows){
   samples=samples.concat(rows).filter(row=>row.time>=cutoff).sort((a,b)=>a.time-b.time)
     .filter(row=>{const key=row.time+":"+row.value;if(seen.has(key))return false;seen.add(key);return true});
 }
+// Median over a small window of neighbouring samples. The meter's samples are
+// noisy: single outliers and fast sample-to-sample swings (561 W jumps between
+// 6 s samples). A median keeps the real peak plateau and curve shape while
+// removing spikes; an average would drag every peak down. The newest sample is
+// left untouched so the current reading stays exact.
+const MEDIAN_WINDOW=7;
+function medianSmooth(rows){
+  if(rows.length<3)return rows;
+  const half=Math.floor((MEDIAN_WINDOW-1)/2),out=rows.slice();
+  for(let i=0;i<rows.length;i++){
+    if(i===rows.length-1)continue;
+    const from=Math.max(0,i-half),to=Math.min(rows.length,i+half+1);
+    const window=[];
+    for(let j=from;j<to;j++)window.push(rows[j].value);
+    window.sort((a,b)=>a-b);
+    out[i]={time:rows[i].time,value:window[Math.floor(window.length/2)]};
+  }
+  return out;
+}
 function updateDisplay(){
   const latest=samples[samples.length-1];
   el.count.textContent=samples.length+" sample"+(samples.length===1?"":"s");
-  if(latest){el.value.textContent=numberText(latest.value);el.updated.textContent="Updated "+new Date(latest.time).toLocaleString()}
+  if(latestRaw){
+    const power=-latestRaw.raw;
+    if(shown(power)){
+      el.value.textContent=numberText(power);
+      el.updated.textContent="Updated "+new Date(latestRaw.time).toLocaleString();
+    }else{
+      el.value.textContent="0";
+      el.updated.textContent="idle · updated "+new Date(latestRaw.time).toLocaleString();
+    }
+  }else if(latest){
+    el.value.textContent=numberText(latest.value);
+    el.updated.textContent="Updated "+new Date(latest.time).toLocaleString();
+  }
   drawChart();
 }
 async function requestRows(fromMs,toMs){
   const query=new URLSearchParams({topic,from:String(Math.floor(fromMs/1000)),to:String(Math.ceil(toMs/1000)),limit:String(limit)});
   const response=await fetch(ENDPOINT+"?"+query,{cache:"no-store",headers:{Accept:"application/json"}});
   if(!response.ok){let detail="";try{detail=(await response.json()).error||""}catch(_ignored){}throw new Error(detail||("HTTP "+response.status))}
-  return validRows(await response.json());
+  return productionRows(await response.json());
 }
 async function loadConfiguration(){
   const response=await fetch(ENDPOINT+"?mode=config",{cache:"no-store",headers:{Accept:"application/json"}});
@@ -105,7 +171,7 @@ async function loadConfiguration(){
   if(typeof config.topic!=="string"||!config.topic)throw new Error("No dashboard topic is configured");
   topic=config.topic;
   if(Number.isInteger(config.max_rows)&&config.max_rows>0)limit=config.max_rows;
-  el.subtitle.textContent="Live consumption from "+topic;
+  el.subtitle.textContent="Live production from "+topic;
 }
 async function refresh(initial){
   if(busy)return;
@@ -140,17 +206,18 @@ function drawChart(){
   const ctx=canvas.getContext("2d");ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,rect.width,rect.height);
   const w=rect.width,h=rect.height,pad={l:54,r:14,t:13,b:32},pw=w-pad.l-pad.r,ph=h-pad.t-pad.b;
   const now=Date.now(),start=now-WINDOW_MS;
-  const visible=samples.filter(point=>point.time>=start&&point.time<=now);
-  let lo=0,hi=1;
-  if(visible.length){
-    lo=Math.min(...visible.map(point=>point.value));
-    hi=Math.max(...visible.map(point=>point.value));
-  }
-  // include zero in the range so the baseline is meaningful, and pad the extent
-  lo=Math.min(lo,0);hi=Math.max(hi,0);
-  lo=Math.floor(lo*1.15/5)*5;hi=Math.ceil(hi*1.15/5)*5;
-  if(hi-lo<5){hi=lo+5}
-  const span=hi-lo;
+  // Smooth the raw inverted series first, then threshold: a median over the
+  // sparse post-threshold set would be computed on a distorted basis.
+  const windowed=samples.filter(point=>point.time>=start&&point.time<=now);
+  const visible=thresholdRows(medianSmooth(windowed));
+  // Production only: values are already inverted and filtered to > MIN_W, so the
+  // axis is purely non-negative and zero is the baseline.
+  let hi=1;
+  if(visible.length)hi=Math.max(1,Math.max(...visible.map(point=>point.value)));
+  hi=Math.ceil(hi*1.15/5)*5;
+  if(hi<5)hi=5;
+  const span=hi;
+  const lo=0;
   ctx.font="12px system-ui";ctx.lineWidth=1;ctx.textBaseline="middle";
   for(let i=0;i<=4;i++){
     const y=pad.t+ph*i/4,value=hi-span*i/4;
@@ -170,6 +237,9 @@ function drawChart(){
   const gradient=ctx.createLinearGradient(0,pad.t,0,pad.t+ph);gradient.addColorStop(0,"rgba(56,189,248,.24)");gradient.addColorStop(1,"rgba(56,189,248,0)");
   ctx.beginPath();ctx.moveTo(x(points[0]),zeroY);for(const point of points)ctx.lineTo(x(point),y(point));ctx.lineTo(x(points[points.length-1]),zeroY);ctx.closePath();ctx.fillStyle=gradient;ctx.fill();
   ctx.beginPath();for(let i=0;i<points.length;i++){const point=points[i];if(i)ctx.lineTo(x(point),y(point));else ctx.moveTo(x(point),y(point))}ctx.strokeStyle="#38bdf8";ctx.lineWidth=2;ctx.lineJoin="round";ctx.stroke();
+  // Faint dashed 0 W safety line: the baseline every production value sits above.
+  ctx.save();ctx.setLineDash([4,4]);ctx.strokeStyle="rgba(143,161,183,.45)";ctx.lineWidth=1;
+  ctx.beginPath();ctx.moveTo(pad.l,zeroY);ctx.lineTo(w-pad.r,zeroY);ctx.stroke();ctx.restore();
 }
 addEventListener("resize",drawChart);
 async function initialize(){

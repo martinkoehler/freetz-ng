@@ -10,10 +10,25 @@ Power dashboard:
   http://fritz.box:81/mqtt-grafana.html
 
 The dashboard obtains its power topic from the endpoint's runtime configuration
-and displays its current value and history over the last 48 hours. It refreshes
-every five seconds. The page and endpoint are served from the same authenticated
-Freetz web server, so the browser reuses the port-81 authentication and no
-credentials are handled by JavaScript.
+and displays the current production value and its history over the last 48 hours.
+The meter reports negative values while producing, so the page inverts the sign
+so production becomes positive and hides samples at or below 0.5 W (idle,
+standby, small consumption). It refreshes every five seconds.
+
+The sender's data is noisy and the chart compensates for that on the display side
+only (the endpoint always returns the raw stored values):
+
+- a 0.5 W standby floor: when there is no PV output the meter publishes a
+  near-constant +1 W instead of 0 W, which is filtered out;
+- isolated single-sample glitches at high output (e.g. a 13 W or 87 W sample
+  between two ~590 W samples six seconds apart), removed by a 7-point median
+  filter;
+- fast sample-to-sample swings on bright days; the median filter also calms
+  these without flattening the real daily curve or the peak plateau;
+- a short sub-threshold flicker at sunrise/sunset, bridged only when both
+  neighbours produce within five minutes, so the long night is not bridged. The page and endpoint are served
+from the same authenticated Freetz web server, so the browser reuses the port-81
+authentication and no credentials are handled by JavaScript.
 
 Parameters:
   from=UNIX_SECONDS       default: now - 3600
@@ -28,7 +43,8 @@ Example:
 
 The endpoint returns timestamps in milliseconds for Grafana and preserves the
 original payload. A numeric value field is set when the complete payload is a
-valid finite number.
+valid finite number. Note that the endpoint always returns the raw signed value;
+the sign inversion and the 0.5 W threshold are applied only by the dashboard.
 
 Build notes:
 The CGI links libm after libsqlite3 because numeric MQTT payload handling uses
