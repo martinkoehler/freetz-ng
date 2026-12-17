@@ -72,7 +72,7 @@ Latest changes
 
   - Host tools:
     * ca-bundle 2026-11-05
-    * cmake 4.4.5
+    * cmake 4.4.6
     * gawk 5.4.2
     * kconfig 7.3
     * lzma2 5.8.5
@@ -131,7 +131,7 @@ Latest changes
     * GnuTLS 3.7.11/3.8.13
     * HAProxy 2.6.35
     * htpdate 2.1.0
-    * ImageMagick 7.1.0-62/7.1.2-37
+    * ImageMagick 7.1.0-62/7.1.2-38
     * iPerf3 3.3/3.22.1
     * lsof 4.99.7
     * LAME 4.0
@@ -141,11 +141,11 @@ Latest changes
     * Nmap 4.76/5.51/7.993
     * OpenSSH 9.3p2/10.6p2
     * OpenSSL 0.9.8zh/1.0.2u/1.1.1w/3.0.22/3.5.10
-    * OpenVPN 2.4.12/2.5.11/2.6.23/2.7.10
+    * OpenVPN 2.4.12/2.5.11/2.6.24/2.7.10
     * Patchelf 0.19.3
     * PCP/NAT-PMP client 1.0.0
     * PCSC-lite 1.9.5/2.5.3
-    * PHP 5.6.40/8.2.36/8.3.37/8.4.28/8.5.13/8.6.0
+    * PHP 5.6.40/8.2.37/8.3.38/8.4.29/8.5.14/8.6.1
     * Privoxy 4.2.0
     * procps-ng 4.0.7
     * ProxyChains-NG 4.18
@@ -190,7 +190,7 @@ Latest changes
     * libzip 1.12.1
     * lz4 1.11.1
     * MbedTLS 2.7.19/2.28.10/3.6.8
-    * pcre2 10.49
+    * pcre2 10.50
     * utf8proc 2.12.0
     * zlib 1.4
 

@@ -9,8 +9,10 @@ echo "$SENDSID#${login_ip-$REMOTE_ADDR}" > "/tmp/.webcfg.${_CGI_CSRF_SCOPE:-defa
 
 # Schicken wir dem Browser eine SessionID, gueltig fuer alle Pfade. Dazu nicht
 # via JS auslesbar und nicht mitsenden bei Anfragen anderer Websites ans Webif.
-echo "Set-Cookie: SID=$SENDSID; Path=/; HttpOnly; SameSite=Strict"
+[ "$MOD_HTTPD_SECURE" == "yes" ] && SECURE="; Secure" || SECURE=""
+echo "Set-Cookie: SID=$SENDSID; Path=/; HttpOnly; SameSite=Strict$SECURE"
 echo 'X-Freetz-Login-Required: 1'
+echo 'Cache-Control: no-store'
 
 cgi_begin "$(lang de:"Anmelden" en:"Login")"
 echo '<div style="text-align: center;">'
@@ -33,6 +35,11 @@ subpage="$(echo "${REQUEST_URI}" | sed -n 's/.*\?subpage=//p' | sed 's/^\/*//;s/
 [ -z "$subpage" ] && subpage="${REQUEST_URI%%\?*}" || subpage="/$subpage"
 echo "<input type='hidden' name='subpage' value='$(html "$subpage")'>"
 echo '</form>'
+
+if [ "$MOD_HTTPD_SECURE" == "yes" ]; then
+	echo "<p id='login_https' hidden><a href='https://freetz-ng.github.io/freetz-ng/make/mod/#https-erzwingen' target='_blank'><font color=red>$(lang de:"Anmeldung ben&ouml;tigt HTTPS!" en:"Login requires HTTPS!")</font></a></p>"
+	echo "<script>if (location.protocol != 'https:') {document.getElementById('login_https').hidden=false; document.getElementById('inp_pw').disabled=true; document.getElementById('id_go').disabled=true;}</script>"
+fi
 echo "<script> document.getElementById(\"inp_pw\").focus(); </script>"
 
 # Waren wir schonmal hier? Dann war was falsch!
