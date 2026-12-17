@@ -83,6 +83,7 @@ Latest changes
 
   - AVM sources:
     * 600      8.51 - 4.4.271
+    * 1260     8.51 - 4.4.271
     * 1700     8.26 - 5.15.176
     * 2700     8.26 - 5.15.176
     * 3000 AX  8.51 - 5.4.213
@@ -109,8 +110,8 @@ Latest changes
     * Various Fritzos 8.50 related fixes
 
   - Packages:
-    * ACME.sh 3.1.7
-    * Apache2 2.4.71
+    * ACME.sh 3.1.8
+    * Apache2 2.4.72
     * AutoFS 5.0.5/5.2.0
     * axTLS wrapper 2.1.5
     * BIND 9.11.37/9.20.31
@@ -123,6 +124,7 @@ Latest changes
     * kmod 34.3
     * Empty 0.6.23d
     * endlessh 1.1
+    * Fastfetch 2.72
     * FFmpeg 5.1.10/7.1.5
     * Fontconfig 2.17.1/2.18.4
     * Git 2.26.2/2.56.1
@@ -147,7 +149,7 @@ Latest changes
     * Privoxy 4.2.0
     * procps-ng 4.0.7
     * ProxyChains-NG 4.18
-    * Python3 3.14.8
+    * Python3 3.15.3
     * rpcbind 1.3.1
     * rsync 3.4.1/3.5.2
     * Screen 4.9.1/5.0.3
@@ -160,7 +162,7 @@ Latest changes
     * tmux 3.8a
     * Tor 0.4.8.25/0.4.9.18
     * Transmission 3.00/4.1.5
-    * uMurmur 0.2.20/0.5.2
+    * uMurmur 0.2.20/0.5.3
     * Unbound 1.26.3
     * UnRAR 6.1.7/7.3.2
     * Vim 9.2.1302

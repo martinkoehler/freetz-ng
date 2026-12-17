@@ -1,6 +1,6 @@
-$(call PKG_INIT_BIN, 3.14.8)
+$(call PKG_INIT_BIN, 3.15.3)
 $(PKG)_SOURCE:=Python-$($(PKG)_VERSION).tar.xz
-$(PKG)_HASH:=c2215904f02b175596dc49351585104f4bc20341e1c47378b26a2c274360ce73
+$(PKG)_HASH:=56662f9aa410e0477977b21dcda5f81884e5e0083c915e7259d2f4ccde4fb1a8
 $(PKG)_SITE:=https://www.python.org/ftp/python/$($(PKG)_VERSION)
 ### WEBSITE:=https://www.python.org/
 ### MANPAGE:=https://docs.python.org/3/
@@ -60,7 +60,7 @@ $(PKG)_CONFIGURE_ENV += ac_cv_have_long_long_format=yes
 $(PKG)_CONFIGURE_ENV += ac_cv_buggy_getaddrinfo=no
 $(PKG)_CONFIGURE_ENV += ac_cv_file__dev_ptmx=no
 $(PKG)_CONFIGURE_ENV += ac_cv_file__dev_ptc=no
-# CPython 3.14 builds this module even when process_vm_readv is unavailable.
+# CPython 3.15 builds this module even when process_vm_readv is unavailable.
 $(PKG)_CONFIGURE_ENV += py_cv_module__remote_debugging=n/a
 $(PKG)_CONFIGURE_ENV += OPT="-fno-inline"
 
