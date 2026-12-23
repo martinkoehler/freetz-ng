@@ -28,8 +28,9 @@ Topic precedence:
   4. #
 
 The collector creates a messages table with Unix-second timestamps, topic,
-payload, QoS, and retain flag. SQLite uses WAL mode so a read-only client such
-as mqtt-grafana can query the database while messages are being inserted.
+payload, QoS, and retain flag. SQLite uses journal_mode=MEMORY (intended for a
+tmpfs live DB; the esp32c3 integration keeps the long-term copy in an archive
+DB via /usr/bin/mqtt_archive.sh).
 
 For persistent storage on a FRITZ!Box, set MQTT_DB_PATH to an absolute path on
 mounted USB storage. Ensure the storage is mounted before starting the

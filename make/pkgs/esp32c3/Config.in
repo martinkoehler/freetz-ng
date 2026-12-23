@@ -66,13 +66,48 @@ config FREETZ_PACKAGE_ESP32C3_MQTT_TOPICS
 	default "+/power/get,+/energycounter/get"
 
 config FREETZ_PACKAGE_ESP32C3_MQTT_DB_PATH
-	string "SQLite database path"
-	default "/var/media/ftp/FLASH/mqtt_messages.db"
+	string "Live SQLite database path (RAM)"
+	default "/var/mqtt/mqtt_messages.db"
 	help
-	  Use an absolute path on persistent storage. For paths below
+	  Live database written by mqtt_to_sqlite, intended for tmpfs (/var).
+	  It holds only the recent window (MQTT_RAM_RETENTION_HOURS) and is
+	  rebuilt from the archive at boot. For paths below
 	  /var/media/ftp/<volume>/, the service waits until that volume is
 	  mounted before starting mqtt_to_sqlite. mqtt-grafana uses this same
 	  value when it is selected through the esp32c3 package.
+
+comment "MQTT long-term archive"
+
+config FREETZ_PACKAGE_ESP32C3_MQTT_ARCHIVE_DIR
+	string "Archive directory on USB storage"
+	default "/var/media/ftp/FLASH/mqtt_archive"
+	help
+	  Directory for the long-term archive: one SQLite file per year
+	  (mqtt_YYYY.db), append-only. New rows are appended from the RAM
+	  database every MQTT_FLUSH_INTERVAL_S. If the storage is missing or
+	  unwritable, collection continues in RAM and the flush is retried.
+
+config FREETZ_PACKAGE_ESP32C3_MQTT_RAM_RETENTION_HOURS
+	int "RAM retention window (hours)"
+	range 2 720
+	default 50
+	help
+	  How much recent history the RAM database keeps and how much is
+	  restored from the archive at boot. Must exceed the dashboard's
+	  display window (48 h).
+
+config FREETZ_PACKAGE_ESP32C3_MQTT_ARCHIVE_RETENTION_DAYS
+	int "Archive retention (days)"
+	range 1 3650
+	default 730
+	help
+	  Archive year files whose newest record is older than this are
+	  dropped (the newest file is never dropped).
+
+config FREETZ_PACKAGE_ESP32C3_MQTT_FLUSH_INTERVAL_S
+	int "Archive flush interval (seconds)"
+	range 60 86400
+	default 900
 
 config FREETZ_PACKAGE_ESP32C3_MQTT_CLIENT_ID
 	string "MQTT client ID"

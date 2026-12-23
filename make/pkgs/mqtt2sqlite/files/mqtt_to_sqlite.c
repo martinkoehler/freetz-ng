@@ -214,7 +214,11 @@ static int db_init(const char *path) {
         return -1;
     }
 
-    sqlite3_exec(g_db, "PRAGMA journal_mode=WAL;", NULL, NULL, NULL);
+    /* Use a memory journal instead of WAL: the live DB is intended for tmpfs
+     * and the archive copy runs from a separate helper (mqtt_archive.sh)
+     * every few minutes. WAL would keep -wal/-shm files open and on a
+     * removable stick they block unmount and keep the device awake. */
+    sqlite3_exec(g_db, "PRAGMA journal_mode=MEMORY;", NULL, NULL, NULL);
     sqlite3_exec(g_db, "PRAGMA synchronous=NORMAL;", NULL, NULL, NULL);
     sqlite3_exec(g_db, "PRAGMA temp_store=MEMORY;", NULL, NULL, NULL);
 

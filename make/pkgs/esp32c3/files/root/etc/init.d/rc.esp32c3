@@ -9,6 +9,7 @@
 
 PPPD=/usr/sbin/pppd
 COLLECTOR=/usr/bin/mqtt_to_sqlite
+ARCHIVE=/usr/bin/mqtt_archive.sh
 DEFAULTDIR=/etc/default.esp32
 DEFAULT_CONFIG=$DEFAULTDIR/esp32c3.cfg
 CONFIG=/mod/etc/conf/esp32c3.cfg
@@ -18,6 +19,7 @@ PPP_PIDFILE=/var/run/ppp-esp.pid
 PPP_WAITER_PIDFILE=/var/run/ppp-esp-wait.pid
 COLLECTOR_PIDFILE=/var/run/mqtt_to_sqlite.pid
 COLLECTOR_WAITER_PIDFILE=/var/run/mqtt_to_sqlite-wait.pid
+FLUSHER_PIDFILE=/var/run/mqtt_archive.pid
 SERIAL_POLL_SECONDS=2
 STORAGE_POLL_SECONDS=2
 
@@ -154,6 +156,11 @@ export_collector_config() {
   export RETRY_SLEEP_AFTER_SCRIPT_S MQTT_LOG_INSERTS
 }
 
+export_archive_config() {
+  export MQTT_DB_PATH MQTT_ARCHIVE_DIR MQTT_RAM_RETENTION_HOURS
+  export MQTT_ARCHIVE_RETENTION_DAYS MQTT_FLUSH_INTERVAL_S MQTT_LEGACY_DB
+}
+
 db_storage_mount() {
   case "$MQTT_DB_PATH" in
     /var/media/ftp/*/*)
@@ -180,6 +187,37 @@ start_collector_process() {
   echo $! > "$COLLECTOR_PIDFILE"
 }
 
+start_flusher() {
+  pid_running "$FLUSHER_PIDFILE" && return 0
+  rm -f "$FLUSHER_PIDFILE"
+  export_archive_config
+  echo "Starting mqtt_archive flusher (interval ${MQTT_FLUSH_INTERVAL_S:-900}s)"
+  "$ARCHIVE" run &
+  echo $! > "$FLUSHER_PIDFILE"
+}
+
+stop_flusher() {
+  if pid_running "$FLUSHER_PIDFILE"; then
+    kill "$(cat "$FLUSHER_PIDFILE")" 2>/dev/null
+  fi
+  rm -f "$FLUSHER_PIDFILE"
+}
+
+# Boot: rebuild the RAM DB from the newest archive (last RAM window), before
+# the collector can write anything. Never fatal: without a stick/archive the
+# collector simply starts with an empty RAM DB.
+archive_restore() {
+  export_archive_config
+  "$ARCHIVE" restore || echo "WARNING: mqtt_archive restore failed; starting with empty RAM DB"
+}
+
+# One-time migration of the former single-file DB (MQTT_LEGACY_DB) into the
+# per-year archive. Idempotent; run while the collector is stopped.
+archive_migrate() {
+  export_archive_config
+  "$ARCHIVE" migrate
+}
+
 wait_for_storage_and_start_collector() {
   while ! db_storage_ready; do
     sleep "$STORAGE_POLL_SECONDS"
@@ -194,6 +232,8 @@ start_collector() {
   rm -f "$COLLECTOR_PIDFILE" "$COLLECTOR_WAITER_PIDFILE"
   export_collector_config
 
+  # The live DB is the tmpfs RAM DB, so there is normally no mount to wait
+  # for (db_storage_ready returns 0 for paths outside /var/media/ftp/*/*).
   if db_storage_ready; then
     start_collector_process
   else
@@ -219,8 +259,17 @@ start() {
   echo "Starting ESP32-C3 integration"
   seed_files || return 1
   load_config || return 1
+  case "$MQTT_DB_PATH" in
+    /var/media/ftp/*/*)
+      echo "WARNING: MQTT_DB_PATH=$MQTT_DB_PATH is on USB storage; the live DB should be the tmpfs path /var/mqtt/mqtt_messages.db. Update /mod/etc/conf/esp32c3.cfg and run '/etc/init.d/rc.esp32c3 migrate'." ;;
+  esac
+  mkdir -p /var/mqtt
 
+  # Restore the recent window from the archive first, then let the collector
+  # write into the RAM DB, then start the periodic archive flusher.
+  archive_restore
   start_collector
+  start_flusher
   start_ppp
 }
 
@@ -228,7 +277,15 @@ stop() {
   echo "Stopping ESP32-C3 integration"
   stop_ppp
   stop_collector
+  stop_flusher
   rm -f "$PPP_OPTIONS"
+  # Final flush so rows since the last cycle survive a stop/start without a
+  # reboot (the RAM DB is tmpfs and restore rebuilds it from the archive).
+  # Failure is fine: the RAM window is rebuilt from the last committed rows.
+  if load_config; then
+    export_archive_config
+    "$ARCHIVE" flush 2>/dev/null || echo "WARNING: final archive flush failed"
+  fi
 }
 
 restart() {
@@ -237,8 +294,19 @@ restart() {
   start
 }
 
+migrate() {
+  echo "Migrating legacy MQTT database into the archive"
+  seed_files || return 1
+  load_config || return 1
+  # Collector must be stopped so the legacy DB has no active writer.
+  stop_collector
+  archive_migrate
+  start
+}
+
 case "$1" in
   ""|load|start) start ;;
   stop|restart) "$1" ;;
-  *) echo "Usage: $0 {load|start|stop|restart}"; exit 1 ;;
+  migrate) migrate ;;
+  *) echo "Usage: $0 {load|start|stop|restart|migrate}"; exit 1 ;;
 esac

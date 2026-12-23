@@ -18,9 +18,17 @@ config FREETZ_PACKAGE_MQTT_GRAFANA_TOPIC
 config FREETZ_PACKAGE_MQTT_GRAFANA_DB_PATH
 	string "SQLite database path" if !FREETZ_PACKAGE_ESP32C3
 	default FREETZ_PACKAGE_ESP32C3_MQTT_DB_PATH if FREETZ_PACKAGE_ESP32C3
-	default "/var/media/ftp/FLASH/mqtt_messages.db"
+	default "/var/mqtt/mqtt_messages.db"
 	help
-	  Absolute path to the SQLite database created by mqtt_to_sqlite.
+	  Absolute path to the live SQLite database created by mqtt_to_sqlite.
+
+config FREETZ_PACKAGE_MQTT_GRAFANA_ARCHIVE_DIR
+	string "Archive directory on USB storage" if !FREETZ_PACKAGE_ESP32C3
+	default FREETZ_PACKAGE_ESP32C3_MQTT_ARCHIVE_DIR if FREETZ_PACKAGE_ESP32C3
+	default "/var/media/ftp/FLASH/mqtt_archive"
+	help
+	  Directory holding the long-term archive year files. Ranges older than
+	  the RAM database are answered from these files.
 
 config FREETZ_PACKAGE_MQTT_GRAFANA_MAX_ROWS
 	int "Maximum rows per request" if !FREETZ_PACKAGE_ESP32C3

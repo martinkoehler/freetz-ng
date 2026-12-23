@@ -232,50 +232,92 @@ Configure these values in the `esp32c3` submenu as needed:
   subnet;
 - MQTT broker address and port, topic filters, client ID, and reconnect
   timing;
-- network-repair command and per-insert logging; and
-- the persistent SQLite database path.
+- network-repair command and per-insert logging;
+- the live (RAM) SQLite database path; and
+- the long-term archive location, RAM retention, archive retention, and flush
+  interval.
 
 When Grafana support is enabled, the same submenu also exposes its exact
 dashboard power topic, maximum rows, and optional allowed-client address.
-mqtt-grafana receives the database path from the integration package, so the
-writer and reader cannot be configured to use different paths accidentally.
-The database default is:
+mqtt-grafana receives the database and archive paths from the integration
+package, so the writer and reader cannot be configured to use different paths
+accidentally.
 
-```text
-/var/media/ftp/FLASH/mqtt_messages.db
-```
+### Database architecture: RAM live DB + USB archive
 
-`FLASH` is the filesystem label of the dedicated SQLite volume. FRITZ!OS uses
-the label as its preferred mount directory, but appends a numeric suffix when
-that name is already occupied. Before reconnecting the device, make sure stale
-unmounted directories such as `/var/media/ftp/FLASH` or `FLASH-1` do not
-contain data you still need, then remove those empty directories. The volume
-should subsequently mount as `/var/media/ftp/FLASH`.
+The collector no longer writes to the USB stick directly. Two databases are
+used:
 
-The existing ext2 label can be checked on the FRITZ!Box with:
+- **Live DB** (`MQTT_DB_PATH`, default `/var/mqtt/mqtt_messages.db`): on tmpfs
+  (`/var`) with SQLite `journal_mode=MEMORY`. It holds the recent window
+  (`MQTT_RAM_RETENTION_HOURS`, default **50 h** — the dashboard displays 48 h).
+  The dashboard's recent queries read it.
+- **Archive** (`MQTT_ARCHIVE_DIR`, default
+  `/var/media/ftp/FLASH/mqtt_archive`): on the USB stick, one SQLite file per
+  year (`mqtt_YYYY.db`), append-only, `journal_mode=DELETE` (no `-wal`/`-shm`
+  left open between flushes, so the stick can sleep and be unmounted). All
+  rows are kept for `MQTT_ARCHIVE_RETENTION_DAYS` (default 730 = 2 years).
+  Year files whose newest record is older than that are dropped; the newest
+  file is never dropped.
+
+`/usr/bin/mqtt_archive.sh` (started by `rc.esp32c3`) does all SQLite work:
+
+- **restore** — at every start, before the collector: copy the last 50 h from
+  the newest archive year file into the RAM DB, preserving `id`s. If the
+  stick or archive is missing or fails the integrity check, the collector
+  starts with an empty RAM DB instead (never refuses to start).
+- **flush** — every `MQTT_FLUSH_INTERVAL_S` (default 900 = 15 min): append
+  rows with `id` greater than the watermark (the last archive `MAX(id)`) from
+  the RAM DB into the current year archive file in one transaction, then prune
+  the RAM DB to the last 50 h. Only already-archived rows are pruned, so an
+  unflushed backlog survives even if the stick is missing; the flush is
+  skipped, logged, and retried next cycle. If the stick is missing/unwritable
+  the collector and dashboard keep working from RAM.
+- **migrate** — one-time import of a legacy single-file `mqtt_messages.db`
+  (default `<ARCHIVE_DIR>/../mqtt_messages.db`) into the per-year archive
+  files, preserving ids and skipping rows with bogus `ts < 1000000` (1970
+  boot-clock leftovers). Idempotent (`INSERT OR IGNORE` on the primary key).
+
+`mqtt-grafana` reads both: a requested range is answered from the archive
+files for the part older than the oldest row still in the RAM DB and from the
+RAM DB for the rest, concatenated in timestamp order without duplicates; the
+`limit` applies to the combined result. `mode=health` additionally reports
+`archive_rows` and `archive_latest_time`.
+
+The `FLASH` directory is the mount point of the dedicated volume (a Corsair
+Voyager GT 3.0 USB stick, ext4, mounted at `/var/media/ftp/FLASH`). FRITZ!OS
+uses the filesystem label as its preferred mount directory, appends a numeric
+suffix when the name is occupied, and the device name (`/dev/sdX1`) can
+change; check `/proc/mounts` and `blkid` on the router. If the archive path is
+below `/var/media/ftp/<volume>/`, `mqtt_archive.sh` checks `/proc/mounts`
+before writing and skips the flush when the volume is not mounted — this
+prevents SQLite files from being created accidentally in the FRITZ!Box's
+internal `/var/media/ftp` filesystem.
+
+For a live DB path below `/var/media/ftp/<volume>/` (not the default),
+`rc.esp32c3` keeps the old mount-wait logic for `mqtt_to_sqlite`; with the
+default tmpfs path there is nothing to wait for and the stick is optional.
+
+#### Migrating the existing single-file database
+
+An installation coming from the single-file layout has its history in
+`/var/media/ftp/FLASH/mqtt_messages.db` and the old path in the persistent
+`/mod/etc/conf/esp32c3.cfg`. After flashing the new image, update that file
+(the init script logs a warning while it still points at USB storage):
 
 ```sh
-blkid /dev/sda1
+nvi /mod/etc/conf/esp32c3.cfg
+# set MQTT_DB_PATH='/var/mqtt/mqtt_messages.db' and add the archive settings
+# (MQTT_ARCHIVE_DIR, MQTT_RAM_RETENTION_HOURS, MQTT_ARCHIVE_RETENTION_DAYS,
+#  MQTT_FLUSH_INTERVAL_S), then:
+/etc/init.d/rc.esp32c3 migrate
 ```
 
-Reconfirm the device name from `/proc/mounts` before using it; USB device names
-can change. After reconnecting the volume, confirm that `/proc/mounts`
-contains `/var/media/ftp/FLASH`.
-
-The new path is a default, so an existing build `.config` or persistent
-`/mod/etc/conf/esp32c3.cfg` may still contain `FLASH-1`. Reset the ESP32-C3
-menu values as described in **Migrate an existing `.config`**, or change the
-runtime entry explicitly:
-
-```sh
-MQTT_DB_PATH='/var/media/ftp/FLASH/mqtt_messages.db'
-```
-
-For database paths below `/var/media/ftp/<volume>/`, `rc.esp32c3` verifies the
-volume in `/proc/mounts`. If it is not ready, a non-blocking one-shot waiter
-checks every two seconds and starts `mqtt_to_sqlite` only after the mount
-appears. PPP startup is not delayed. This prevents SQLite files from being
-created accidentally in the FRITZ!Box's internal `/var/media/ftp` filesystem.
+`migrate` stops the collector, imports the legacy DB year by year into
+`mqtt_YYYY.db` files, and starts the service again (restore, collector,
+flusher). It does not delete the legacy file, so remove
+`/var/media/ftp/FLASH/mqtt_messages.db*` manually once the archive contents
+have been verified. The dashboard endpoint never reads the legacy file.
 
 The PPP endpoints default to `192.168.83.1` (FRITZ!Box) and `192.168.83.2`
 (ESP32-C3). This dedicated point-to-point network is separate from the normal
@@ -401,19 +443,25 @@ startup, `rc.mod` invokes `/etc/init.d/rc.esp32c3`, which:
 2. generates transient PPP options and installs the `ip-up`/`ip-down` hooks;
 3. loads `cdc-acm`, `ppp_generic`, and `ppp_async`;
 4. creates the `/dev/ppp` character device (`108:0`) if the old target did not
-   populate it automatically; and
-5. starts `mqtt_to_sqlite` independently of PPP, waiting in the background
-   for a configured USB volume when necessary; and
-6. starts pppd with persistent reconnect options, using a non-blocking
+   populate it automatically;
+5. creates `/var/mqtt` and runs `mqtt_archive.sh restore` (last 50 h from the
+   newest archive file into the RAM DB);
+6. starts `mqtt_to_sqlite` on the RAM DB and `mqtt_archive.sh run` (the
+   periodic flusher); and
+7. starts pppd with persistent reconnect options, using a non-blocking
    one-shot waiter when the configured serial device has not appeared yet.
 
 When PPP comes up, `ip-up` installs the route to the ESP32 SoftAP subnet.
 `ip-down` deliberately leaves the collector running because OpenBeken may
 still publish through FRITZ!Box WLAN. `mqtt_to_sqlite` has its own MQTT
 reconnect loop, while pppd's `persist`, `maxfail 0`, and `holdoff` options
-handle PPP reconnects. The storage and initial serial-device waiters exit
-after starting their respective processes; there is no additional
-process-failure or PPP polling supervisor.
+handle PPP reconnects. The archive flusher retries a failed flush every
+interval; a missing or failing stick never stops the collector or the
+dashboard. Stopping the service flushes once more so the last partial
+interval survives a stop/start.
+
+`/etc/init.d/rc.esp32c3 migrate` is the one-time import of a legacy
+single-file DB (see above); it stops the collector, imports, and restarts.
 
 All values exposed by the `esp32c3` menuconfig submenu are first-boot defaults,
 not immutable firmware settings. Edit the persistent file on the router and
@@ -429,8 +477,9 @@ first boot after installing a new firmware image—the init script tests for the
 file and copies the image defaults only if it is absent. It never overwrites an
 existing `/mod/etc/conf/esp32c3.cfg`. To adopt every newly built menuconfig
 default, move or remove that file deliberately and restart the service; it
-will seed a fresh copy. The runtime dashboard topic, database, maximum-row,
-and allowed-IP values are read by `mqtt-grafana` for every CGI request.
+will seed a fresh copy. The runtime dashboard topic, database and archive
+paths, maximum-row, and allowed-IP values are read by `mqtt-grafana` for every
+CGI request.
 
 Package version 1.1.1 uses the `.cfg` suffix so the Freetz configuration
 editor accepts the file. During the first service start after upgrading, if
@@ -488,7 +537,10 @@ ps | grep '[p]ppd'
 ip addr show
 ip route show
 ps | grep '[m]qtt_to_sqlite'
-ls -l /path/to/mqtt_messages.db*
+ps | grep '[m]qtt_archive'
+ls -l /var/mqtt/mqtt_messages.db*
+ls -l /var/media/ftp/FLASH/mqtt_archive/
+/usr/bin/mqtt_archive.sh status
 ```
 
 Start, stop, or restart the PPP integration manually with:
@@ -506,7 +558,7 @@ configuration. Topic precedence is repeated `-t`/`--topic`, then
 ```sh
 MQTT_BROKER=127.0.0.1 \
 MQTT_TOPICS='+/power/get,+/energycounter/get' \
-MQTT_DB_PATH=/var/media/ftp/FLASH/mqtt_messages.db \
+MQTT_DB_PATH=/var/mqtt/mqtt_messages.db \
 /usr/bin/mqtt_to_sqlite
 ```
 
@@ -567,10 +619,16 @@ Do not expose it directly to the Internet.
 - **PPP starts but the ESP32 subnet is unreachable:** compare the negotiated
   addresses with `/mod/etc/conf/esp32c3.cfg` and check the route installed by
   `ip-up`.
-- **No database:** use an absolute writable `MQTT_DB_PATH`, ensure
-  `/var/media/ftp/FLASH` (or the configured volume) appears in
-  `/proc/mounts`, and inspect collector output. While storage is absent,
-  `/var/run/mqtt_to_sqlite-wait.pid` identifies the one-shot waiter.
+- **No database:** use an absolute writable `MQTT_DB_PATH` (default
+  `/var/mqtt/mqtt_messages.db` on tmpfs) and inspect collector output. For a
+  path below `/var/media/ftp/<volume>/`, ensure the volume appears in
+  `/proc/mounts`; while storage is absent, `/var/run/mqtt_to_sqlite-wait.pid`
+  identifies the one-shot waiter.
+- **Archive not growing / flushes failing:** check
+  `/var/media/ftp/FLASH/mqtt_archive` and run `/usr/bin/mqtt_archive.sh status`.
+  A missing or failing stick only skips flushes; rows stay in the RAM DB and
+  are flushed when the stick returns. Check the flusher pid
+  `/var/run/mqtt_archive.pid` and the log lines tagged `[mqtt_archive:...]`.
 - **CGI returns 403:** the configured allowed IP does not equal the request's
   `REMOTE_ADDR`.
 - **CGI returns 503:** the database path in

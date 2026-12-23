@@ -36,7 +36,15 @@ Parameters:
   topic=MQTT_TOPIC        optional exact match
   limit=ROWS              default: 2000, capped by runtime value
   mode=health             database health/latest timestamp response
+                          (includes archive_rows and archive_latest_time)
   mode=config             dashboard topic and maximum-row response
+
+Ranges older than the RAM database are answered from the archive: the
+endpoint queries the archive year files (MQTT_ARCHIVE_DIR/mqtt_YYYY.db) for
+timestamps older than the oldest row in MQTT_DB_PATH and the live DB for the
+rest, concatenating both in timestamp order; limit applies to the total. If
+the live DB is missing, the archive alone is queried; 503 is returned only
+when neither is available.
 
 Example:
   /cgi-bin/mqtt-grafana.cgi?topic=sensor/temp&from=1700000000&to=1700003600
