@@ -61,7 +61,7 @@ $(MQTT2SQLITE_TARGET): $(MQTT2SQLITE_BINARY)
 	@mkdir -p $(dir $@)
 	cp -f $< $@
 	[ "$(FREETZ_SEPARATE_AVM_UCLIBC)" != "y" ] || \
-		$(PATCHELF_TARGET) \
+		$(PATCHELF) \
 			--set-interpreter $(FREETZ_LIBRARY_DIR)/ld-uClibc.so.1 \
 			$@
 	$(TARGET_STRIP) $@
